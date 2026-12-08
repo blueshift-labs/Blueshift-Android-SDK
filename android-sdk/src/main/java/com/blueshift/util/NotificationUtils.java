@@ -176,10 +176,26 @@ public class NotificationUtils {
     }
 
     /**
-     * Creates a channel object with default details. This is required for Oreo to show Notification.
+     * Maps the interruption_level from the push payload to a channel importance.
      *
-     * @param message valid Message object
-     * @return valid NotificationChannel object
+     * @param interruptionLevel interruption_level from the push payload
+     * @return IMPORTANCE_HIGH for MESSAGE_INTERRUPTION_LEVEL_HIGH, IMPORTANCE_DEFAULT otherwise
+     */
+    public static int getChannelImportance(int interruptionLevel) {
+        return interruptionLevel == Message.MESSAGE_INTERRUPTION_LEVEL_HIGH
+                ? NotificationManager.IMPORTANCE_HIGH
+                : NotificationManager.IMPORTANCE_DEFAULT;
+    }
+
+    /**
+     * Returns the notification channel to post on. This is required for Oreo to show Notification.
+     * <p>
+     * If a channel with the resolved id already exists (created by the app or by an earlier push),
+     * it is returned as is, so a push never changes its importance, name, description or sound.
+     * Otherwise a new channel is built from the message and config.
+     *
+     * @param message Message object, can be null
+     * @return existing or new NotificationChannel object, null below Oreo
      */
     public static NotificationChannel createNotificationChannel(Context context, Message message) {
         NotificationChannel channel = null;
@@ -194,10 +210,19 @@ public class NotificationUtils {
 
         // create channel
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationChannel existingChannel =
+                    manager != null ? manager.getNotificationChannel(channelId) : null;
+            if (existingChannel != null) {
+                BlueshiftLogger.d(LOG_TAG, "Notification Channel exists, using it as is.");
+                return existingChannel;
+            }
+
             BlueshiftLogger.d(LOG_TAG, "Notification Channel Name: " + channelName);
-            int notificationImportance = NotificationManager.IMPORTANCE_DEFAULT;
-            if(message.interruptionLevel() == Message.MESSAGE_INTERRUPTION_LEVEL_HIGH)
-                notificationImportance = NotificationManager.IMPORTANCE_HIGH;
+            int interruptionLevel = message != null ? message.interruptionLevel() : 0;
+            int notificationImportance = getChannelImportance(interruptionLevel);
+            BlueshiftLogger.d(LOG_TAG, "Notification Channel Importance: " + notificationImportance);
             channel = new NotificationChannel(
                     channelId, channelName, notificationImportance);
 
@@ -206,7 +231,7 @@ public class NotificationUtils {
 
                 channel.setDescription(channelDescription);
             }
-            String soundName = message.sound();
+            String soundName = message != null ? message.sound() : null;
             AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
