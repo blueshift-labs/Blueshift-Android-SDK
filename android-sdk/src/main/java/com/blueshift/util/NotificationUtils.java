@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -39,6 +40,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -188,6 +190,52 @@ public class NotificationUtils {
     }
 
     /**
+     * Converts the sound name from the push payload to a res/raw resource name: drops any file
+     * extension (chime.ogg, chime.mp3) and lowercases it, as resource names are lowercase.
+     *
+     * @param soundName sound name from the push payload
+     * @return resource name, or null if soundName is empty
+     */
+    public static String getRawResourceName(String soundName) {
+        if (soundName == null) return null;
+
+        String name = soundName.trim();
+        int extensionIndex = name.lastIndexOf('.');
+        if (extensionIndex > 0) {
+            name = name.substring(0, extensionIndex);
+        }
+
+        name = name.toLowerCase(Locale.ROOT);
+        return name.isEmpty() ? null : name;
+    }
+
+    /**
+     * Returns the sound for a new channel: the app's res/raw file named in the push, or the
+     * default notification sound if the name is empty or no such file exists.
+     * <p>
+     * The uri uses the resource name rather than its id, because the channel keeps this uri
+     * after app updates and resource ids can change between builds.
+     *
+     * @param soundName sound name from the push payload
+     * @return valid sound uri
+     */
+    public static Uri getNotificationSoundUri(Context context, String soundName) {
+        String resourceName = getRawResourceName(soundName);
+        if (resourceName != null) {
+            String packageName = context.getPackageName();
+            int resId = context.getResources().getIdentifier(resourceName, "raw", packageName);
+            if (resId != 0) {
+                return Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://"
+                        + packageName + "/raw/" + resourceName);
+            }
+
+            BlueshiftLogger.w(LOG_TAG, "Sound '" + soundName + "' not found in res/raw, using default.");
+        }
+
+        return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+    }
+
+    /**
      * Returns the notification channel to post on. This is required for Oreo to show Notification.
      * <p>
      * If a channel with the resolved id already exists (created by the app or by an earlier push),
@@ -231,27 +279,14 @@ public class NotificationUtils {
 
                 channel.setDescription(channelDescription);
             }
-            String soundName = message != null ? message.sound() : null;
             AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build();
-            if(soundName != null && !soundName.isEmpty()) {
-                soundName = soundName.replace(".mp3", "").replace(".wav", "");
-
-                int soundResId = context.getResources().getIdentifier(soundName, "raw", context.getPackageName());
-                if (soundResId != 0) {
-                    Uri soundUri = Uri.parse("android.resource://" +
-                            context.getPackageName() + "/" + soundResId);
-                    channel.setSound(soundUri, attrs);
-                } else {
-                    Uri defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                    channel.setSound(defaultSoundUri, attrs);
-                }
-            } else {
-                Uri defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                channel.setSound(defaultSoundUri, attrs);
-            }
+            String soundName = message != null ? message.sound() : null;
+            Uri soundUri = getNotificationSoundUri(context, soundName);
+            BlueshiftLogger.d(LOG_TAG, "Notification Channel Sound: " + soundUri);
+            channel.setSound(soundUri, attrs);
 
             // todo: add more channel setting here if needed.
             // keeping everything as default for now.
